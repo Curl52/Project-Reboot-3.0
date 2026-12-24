@@ -45,6 +45,8 @@
 #include "vendingmachine.h"
 #include "die.h"
 #include "calendar.h"
+#include "EventQueue.h"
+#include <filesystem>
 #include "KismetRenderingLibrary.h"
 
 #define GAME_TAB 1
@@ -414,6 +416,22 @@ static inline void MainTabs()
 			Tab = ZONE_TAB;
 			PlayerTab = -1;
 			bInformationTab = false;
+			ImGui::EndTabItem();
+		}
+
+		if (ImGui::BeginTabItem("My Events"))
+		{
+			std::error_code Error;
+			for (auto& Entry : std::filesystem::directory_iterator(EventQueue::Folder, Error))
+			{
+				if (Entry.path().extension() != ".txt") continue;
+				if (ImGui::Button(Entry.path().stem().string().c_str()))
+					EventQueue::Push(Entry.path().string());
+			}
+
+			if (ImGui::Button("Stop and clear"))
+				EventQueue::Push("");
+
 			ImGui::EndTabItem();
 		}
 

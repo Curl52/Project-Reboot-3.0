@@ -1,9 +1,8 @@
 #pragma once
 
-// Spawns and moves props on request from the event menu.
-// The menu appends one command per line to a text file on the host PC:
-//   spawn <id> <player|world> <x> <y> <z> <size> <vx> <vy> <vz> <gravity> <stopz|none> <life> [mesh path|-]
-//   clear
+// Spawns and moves props for the events chosen in the server window.
+// Each event is a text file with one prop per line:
+//   <seconds> <player|world> <x> <y> <z> <size> <vx> <vy> <vz> <gravity> <stopz|none> <life> [mesh path|-]
 // Call EventCubes::Tick() from the game thread.
 
 #include <algorithm>
@@ -21,6 +20,7 @@
 #include "NetConnection.h"
 #include "PlayerController.h"
 #include "Pawn.h"
+#include "EventQueue.h"
 #include "Transform.h"
 
 namespace EventCubes
@@ -35,10 +35,13 @@ namespace EventCubes
 
 	inline std::vector<FCube> Cubes;
 
-	inline std::string CommandFile()
+	struct FPending
 	{
-		return "E:\\retrac\\event-menu\\commands.txt";
-	}
+		ULONGLONG Due;
+		std::string Line;
+	};
+
+	inline std::vector<FPending> Pending;
 
 	inline APawn* HostPawn()
 	{
@@ -137,30 +140,20 @@ namespace EventCubes
 
 	inline void Clear()
 	{
+		Pending.clear();
 		for (auto& Cube : Cubes) Cube.Actor->K2_DestroyActor();
 		Cubes.clear();
 	}
 
-	inline void Run(const std::string& Line)
+	// Spawns one prop from one line of an event file.
+	inline void Spawn(const std::string& Line)
 	{
 		std::istringstream In(Line);
-		std::string Command;
-		In >> Command;
-
-		if (Command == "clear")
-		{
-			Clear();
-			return;
-		}
-
-		if (Command != "spawn") return;
-
-		int Id;
 		float Size;
 		std::string Space, StopZ, Mesh = "-";
 		FCube Cube{};
 
-		if (!(In >> Id >> Space >> Cube.X >> Cube.Y >> Cube.Z >> Size >> Cube.VX >> Cube.VY >> Cube.VZ >> Cube.Gravity >> StopZ >> Cube.Life)) return;
+		if (!(In >> Space >> Cube.X >> Cube.Y >> Cube.Z >> Size >> Cube.VX >> Cube.VY >> Cube.VZ >> Cube.Gravity >> StopZ >> Cube.Life)) return;
 		In >> Mesh;
 
 		Cube.bHasStop = StopZ != "none";
@@ -185,32 +178,44 @@ namespace EventCubes
 		Cubes.push_back(Cube);
 	}
 
-	// Reads only lines added since the last call.
-	inline void ReadCommands()
+	// Schedules every line of an event file.
+	inline void Play(const std::string& Path)
 	{
-		static std::streamoff Offset = -1;
-
-		std::ifstream File(CommandFile(), std::ios::binary | std::ios::ate);
-		if (!File) return;
-
-		const std::streamoff Size = File.tellg();
-
-		if (Offset < 0) Offset = Size; // ignore commands from before the server started
-		if (Size < Offset) Offset = 0; // the menu restarted and emptied the file
-		if (Size == Offset) return;
-
-		File.seekg(Offset);
+		std::ifstream File(Path);
 		std::string Line;
+		const ULONGLONG Now = GetTickCount64();
+		int Count = 0;
 
 		while (std::getline(File, Line))
 		{
-			if (File.eof()) break; // half-written line, read it next time
-			Offset = File.tellg();
-			if (!Line.empty() && Line.back() == '\r') Line.pop_back();
-			Run(Line);
+			std::istringstream In(Line);
+			float At;
+			std::string Rest;
+			if (!(In >> At) || !std::getline(In, Rest)) continue;
+			Pending.push_back({ Now + (ULONGLONG)(At * 1000), Rest });
+			++Count;
 		}
+
+		LOG_INFO(LogDev, "EventCubes: {} props queued from {}", Count, Path);
 	}
 
+	inline void SpawnDue()
+	{
+		const ULONGLONG Now = GetTickCount64();
+
+		// A few per tick so a large event does not freeze the server.
+		int Budget = 8;
+
+		for (size_t i = 0; i < Pending.size() && Budget > 0;)
+		{
+			if (Pending[i].Due > Now) { ++i; continue; }
+
+			const std::string Line = Pending[i].Line;
+			Pending.erase(Pending.begin() + i);
+			Spawn(Line);
+			--Budget;
+		}
+	}
 	inline void Move()
 	{
 		const ULONGLONG Now = GetTickCount64();
@@ -248,14 +253,13 @@ namespace EventCubes
 
 	inline void Tick()
 	{
-		static ULONGLONG LastRead = 0;
-
-		if (GetTickCount64() - LastRead >= 50)
+		for (auto& Request : EventQueue::Take())
 		{
-			LastRead = GetTickCount64();
-			ReadCommands();
+			if (Request.empty()) Clear();
+			else Play(Request);
 		}
 
+		SpawnDue();
 		Move();
 	}
 }
