@@ -37,8 +37,7 @@ namespace EventCubes
 
 	inline std::string CommandFile()
 	{
-		const char* Override = std::getenv("REBOOT_EVENT_FILE");
-		return Override ? Override : "E:\\retrac\\event-menu\\commands.txt";
+		return "E:\\retrac\\event-menu\\commands.txt";
 	}
 
 	inline APawn* HostPawn()
