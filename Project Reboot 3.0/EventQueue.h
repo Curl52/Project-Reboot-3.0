@@ -8,17 +8,18 @@
 
 namespace EventQueue
 {
-	// One .txt file per event.
+	// menu.txt and one .txt file per event.
 	inline const char* Folder = "E:\\retrac\\event-menu\\events";
+	inline const char* Menu = "E:\\retrac\\event-menu\\menu.txt";
 
 	inline std::mutex Lock;
 	inline std::vector<std::string> Requests;
 
-	// A file path plays that event. An empty string stops and clears everything.
-	inline void Push(const std::string& Path)
+	// One or more commands separated by ';'.
+	inline void Push(const std::string& Command)
 	{
 		std::lock_guard<std::mutex> Guard(Lock);
-		Requests.push_back(Path);
+		Requests.push_back(Command);
 	}
 
 	inline std::vector<std::string> Take()

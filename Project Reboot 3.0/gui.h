@@ -419,18 +419,46 @@ static inline void MainTabs()
 			ImGui::EndTabItem();
 		}
 
-		if (ImGui::BeginTabItem("My Events"))
+		if (ImGui::BeginTabItem("Toolbox"))
 		{
-			std::error_code Error;
-			for (auto& Entry : std::filesystem::directory_iterator(EventQueue::Folder, Error))
+			if (ImGui::CollapsingHeader("Live events", ImGuiTreeNodeFlags_DefaultOpen))
 			{
-				if (Entry.path().extension() != ".txt") continue;
-				if (ImGui::Button(Entry.path().stem().string().c_str()))
-					EventQueue::Push(Entry.path().string());
+				std::error_code Error;
+				for (auto& Entry : std::filesystem::directory_iterator(EventQueue::Folder, Error))
+				{
+					if (Entry.path().extension() != ".txt") continue;
+					if (ImGui::Button(Entry.path().stem().string().c_str(), ImVec2(-1, 0)))
+						EventQueue::Push("play " + Entry.path().string());
+				}
+
+				if (ImGui::Button("STOP EVENTS AND CLEAR", ImVec2(-1, 0)))
+					EventQueue::Push("clear");
 			}
 
-			if (ImGui::Button("Stop and clear"))
-				EventQueue::Push("");
+			// "# Name" starts a section, "Label = commands" is a button.
+			std::ifstream MenuFile(EventQueue::Menu);
+			std::string Line;
+			bool bOpen = false;
+			int Id = 0;
+
+			while (std::getline(MenuFile, Line))
+			{
+				if (!Line.empty() && Line.back() == '\r') Line.pop_back();
+
+				if (Line.rfind("# ", 0) == 0)
+				{
+					bOpen = ImGui::CollapsingHeader(Line.substr(2).c_str());
+					continue;
+				}
+
+				const auto Split = Line.find(" = ");
+				if (!bOpen || Split == std::string::npos) continue;
+
+				ImGui::PushID(Id++);
+				if (ImGui::Button(Line.substr(0, Split).c_str(), ImVec2(-1, 0)))
+					EventQueue::Push(Line.substr(Split + 3));
+				ImGui::PopID();
+			}
 
 			ImGui::EndTabItem();
 		}

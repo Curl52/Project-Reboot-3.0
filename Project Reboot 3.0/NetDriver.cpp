@@ -11,7 +11,7 @@
 #include "AssertionMacros.h"
 #include "bots.h"
 #include "gui.h"
-#include "EventCubes.h"
+#include "EventToolbox.h"
 
 enum class EChannelCloseReason : uint8
 {
@@ -68,7 +68,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 
 	if (Globals::bStartedListening)
 	{
-		EventCubes::Tick();
+		EventToolbox::Tick();
 
 		if (!Globals::bShouldUseReplicationGraph)
 		{
