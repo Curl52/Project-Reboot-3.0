@@ -113,11 +113,18 @@ namespace EventToolbox
 			return;
 		}
 
-		auto Actor = GetWorld()->SpawnActor<AActor>(Class, Location, FQuat(), FVector(1, 1, 1));
+		FRotator Level{};
+		auto Actor = GetWorld()->SpawnActor<AActor>(Class, Location, Level.Quaternion(), FVector(1, 1, 1));
 		if (!Actor) return;
 
-		if (Path.find("/Building/") != std::string::npos)
-			((ABuildingActor*)Actor)->InitializeBuildingActor(Actor, nullptr, false);
+		auto Controller = Host();
+
+		if (Path.find("/Building/") != std::string::npos && Controller)
+		{
+			// Arguments are (who built it, the building itself), as for a player's own build.
+			auto Building = (ABuildingActor*)Actor;
+			Building->InitializeBuildingActor(Controller, Building, false);
+		}
 
 		if (Seconds > 0)
 		{
@@ -346,6 +353,84 @@ namespace EventToolbox
 		}
 	}
 
+	// Logs where things stand, so a test can be checked from the server log.
+	inline void Report()
+	{
+		auto Controller = Host();
+		auto Pawn = Controller ? (AFortPawn*)Controller->GetPawn() : nullptr;
+
+		if (!Pawn)
+		{
+			LOG_INFO(LogDev, "Toolbox report: no player pawn");
+			return;
+		}
+
+		const FVector At = Pawn->GetActorLocation();
+		LOG_INFO(LogDev, "Toolbox report: x={} y={} z={} health={} shield={} others={} spawned={}",
+			(int)At.X, (int)At.Y, (int)At.Z, (int)Pawn->GetHealth(), (int)Pawn->GetShield(), (int)OtherPawns().size(), (int)Spawned.size());
+	}
+
+	inline void Check(const std::string& Name)
+	{
+		const bool bFound = FindObject(Name, nullptr, ANY_PACKAGE) != nullptr;
+		LOG_INFO(LogDev, "Toolbox check: {} {}", Name, bFound ? "found" : "MISSING");
+	}
+
+	// A crash inside one command is caught here instead of ending the server.
+	inline bool Guarded(void (*Action)(const std::string*, const FVector*), const std::string* Command, const FVector* Origin)
+	{
+		__try
+		{
+			Action(Command, Origin);
+			return true;
+		}
+		__except (1)
+		{
+			return false;
+		}
+	}
+
+	inline void Execute(const std::string& Command, const FVector* Origin)
+	{
+		LOG_INFO(LogDev, "Toolbox run: {}", Command);
+
+		const bool bOk = Guarded([](const std::string* Text, const FVector* At)
+			{
+				if (*Text == "report") Report();
+				else if (Text->rfind("check ", 0) == 0) Check(Text->substr(6));
+				else Run(*Text, At);
+			}, &Command, Origin);
+
+		if (!bOk) LOG_ERROR(LogDev, "Toolbox FAILED: {}", Command);
+	}
+
+	// Lines added to test.txt run like button presses.
+	inline void ReadTests()
+	{
+		static std::streamoff Offset = -1;
+		static ULONGLONG LastRead = 0;
+		if (GetTickCount64() - LastRead < 250) return;
+		LastRead = GetTickCount64();
+
+		std::ifstream File("E:\\retrac\\event-menu\\test.txt", std::ios::binary | std::ios::ate);
+		if (!File) return;
+
+		const std::streamoff Size = File.tellg();
+		if (Offset < 0 || Size < Offset) Offset = Size;
+		if (Size == Offset) return;
+
+		File.seekg(Offset);
+		std::string Line;
+
+		while (std::getline(File, Line))
+		{
+			if (File.eof()) break;
+			Offset = File.tellg();
+			if (!Line.empty() && Line.back() == '\r') Line.pop_back();
+			EventQueue::Push(Line);
+		}
+	}
+
 	// Once you are in a match, turn on respawning and glider redeploy.
 	inline void ApplyDefaults()
 	{
@@ -373,12 +458,17 @@ namespace EventToolbox
 	inline void Tick()
 	{
 		ApplyDefaults();
+		ReadTests();
 
 		for (auto& Request : EventQueue::Take())
 		{
 			std::istringstream Commands(Request);
 			std::string Command;
-			while (std::getline(Commands, Command, ';')) Run(Command, nullptr);
+			while (std::getline(Commands, Command, ';'))
+			{
+				const auto Start = Command.find_first_not_of(' ');
+				if (Start != std::string::npos) Execute(Command.substr(Start), nullptr);
+			}
 		}
 
 		Chase();
@@ -394,7 +484,7 @@ namespace EventToolbox
 
 			const FPending Step = Pending[i];
 			Pending.erase(Pending.begin() + i);
-			Run(Step.Command, Step.bHasOrigin ? &Step.Origin : nullptr);
+			Execute(Step.Command, Step.bHasOrigin ? &Step.Origin : nullptr);
 			--Budget;
 		}
 	}
